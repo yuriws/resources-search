@@ -57,7 +57,10 @@ def main():
         if asset.get('size') != path.stat().st_size or asset.get('digest') != expected:
             raise RuntimeError('Remote checksum mismatch: ' + path.name)
         print('Verified remote SHA256:', path.name, flush=True)
-    release = api('PATCH', base + f'/releases/{release["id"]}', {'draft': False, 'body': notes})
+    release = api('PATCH', base + f'/releases/{release["id"]}',
+                  {'tag_name': tag, 'target_commitish': commit, 'draft': False, 'body': notes})
+    if release.get('draft') or release.get('tag_name') != tag:
+        raise RuntimeError('Published release does not have the requested version tag')
     print('Published:', release['html_url'], flush=True)
 
 
