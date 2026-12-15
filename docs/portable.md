@@ -40,3 +40,5 @@ python scripts/build_portable.py
 首次准备会下载固定的 OpenSERP、Go 和 PanSou 源码并编译。打包器通过 `scripts/runtime-lock.json` 固定 Python 和 SHA256，Node 固定版本和官方校验值，npm 锁文件固定 OpenCLI 依赖。构建需要网络；普通便携版启动无需下载运行环境。构建产物在 `dist/`，包含便携 ZIP、源码 ZIP 和 `SHA256SUMS.txt`。Go 依赖许可证提取需要 `runtime/go125/go/bin/go.exe`，由 setup_tools.py 准备。
 
 ZIP 内 `BUILD-MANIFEST.json` 记录组件版本和文件 SHA256；`licenses/`、各组件目录和 npm 包内保留第三方许可。PanSou 的本地修改仅将监听地址限制为 127.0.0.1，具体见 setup_tools.py 和 THIRD_PARTY.md。
+
+仓库 Actions 中的 Windows portable release 可手动构建。默认仅生成供下载的构建产物；选中 publish 才会在全部测试和整包检查通过后发布当前版本。已公开的版本不会被覆盖，下次发布需提升 scripts/build_portable.py 中的 VERSION，并更新工作流的验证文件名和发行说明。

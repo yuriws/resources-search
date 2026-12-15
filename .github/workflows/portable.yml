@@ -1,0 +1,53 @@
+name: Windows portable release
+
+on:
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Publish the tested portable ZIP to GitHub Releases
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    permissions:
+      contents: write
+    env:
+      PYTHONIOENCODING: utf-8
+      PYTHONUTF8: '1'
+      GOPROXY: https://proxy.golang.org,direct
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.21.0'
+      - name: Prepare pinned tools
+        run: python setup_tools.py
+      - name: Install locked browser connector
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Python regression tests
+        run: python -m unittest discover -s tests
+      - name: Frontend regression tests
+        run: node --test tests/manga_ui.test.js tests/result_ui.test.js
+      - name: Build portable archive
+        run: python scripts/build_portable.py
+      - name: Verify extracted portable archive
+        run: python scripts/smoke_portable.py dist/resources-search-0.2.0-windows-x64.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: resources-search-windows-x64
+          path: dist/*
+          retention-days: 14
+      - name: Publish verified release
+        if: ${{ inputs.publish }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: python scripts/release_portable.py

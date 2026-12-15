@@ -19,7 +19,7 @@ NAME = f'resources-search-{VERSION}-windows-x64'
 TOP_LEVEL = {'README.md', 'THIRD_PARTY.md', 'LICENSE', '.gitignore', 'app.py', 'portable.py',
              'start.cmd', 'setup.cmd', 'setup_tools.py', 'package.json', 'package-lock.json', 'config.example.json'}
 SOURCE_DIRS = {'finder', 'static', 'tests', 'scripts'}
-DOCS = {'docs/portable.md', 'docs/portable-validation.md'}
+DOCS = {'docs/portable.md', 'docs/portable-validation.md', 'docs/release-notes.md', '.github/workflows/portable.yml'}
 NODE_SHA = 'ba4e6d110e8c1592a1ecd390f6b05f3da124b13871a5be62b341a07a853c6c32'
 
 
