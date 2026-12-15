@@ -1,0 +1,18 @@
+{
+  "openserp_url": "http://127.0.0.1:17000",
+  "pansou_url": "http://127.0.0.1:18888",
+  "engines": [
+    "bing",
+    "baidu"
+  ],
+  "browser_path": "",
+  "page_budget": 12,
+  "task_timeout": 180,
+  "pansou_poll_interval": 3,
+  "pansou_max_snapshots": 6,
+  "native_tieba": true,
+  "telegram_proxy": "",
+  "search_cache_ttl": 90,
+  "search_cache_size": 128,
+  "openserp_request_deadline": 22
+}

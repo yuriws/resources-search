@@ -1,0 +1,7 @@
+{
+  "name": "resource-finder-local-tools",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Pinned browser connector for the local resource finder",
+  "dependencies": { "@jackwener/opencli": "2.1.0" }
+}

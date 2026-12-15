@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="zh-CN">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>寻迹 · 资源查找器</title><link rel="icon" href="/favicon.svg"><link rel="stylesheet" href="/style.css"><script src="/manga.js" defer></script><script src="/app.js" defer></script></head>
+<body>
+  <aside class="sidebar">
+    <a class="brand" href="/"><span class="brand-icon">⌁</span><span>寻迹<small>RESOURCE FINDER</small></span></a>
+    <button id="new-search" class="new-search">＋ 新的查找</button>
+    <div class="side-label">最近查找 <span id="history-count">0</span></div>
+    <nav id="history" aria-label="查找历史"><p class="muted side-empty">查找记录会保存在本机</p></nav>
+    <div class="side-footer"><span class="local-dot"></span> 本机运行 · 只读查找<small>小说、学习资料与漫画，一处开始</small></div>
+  </aside>
+  <div class="workspace">
+    <header class="topbar"><span>工作台 <span class="slash">/</span> 资源查找</span><button id="tools-button" class="text-button">查看搜索入口状态 ↗</button><span class="version">MVP 0.1 <span class="local-dot"></span></span></header>
+    <main>
+      <section class="intro"><div class="eyebrow">从一个名字开始，跟进每条线索</div><h1>查找资源</h1><p>搜索网页、发现论坛、跟进频道与网盘，让分散的资源有迹可循。</p></section>
+      <section class="search-panel" aria-label="创建查找任务">
+        <form id="search-form">
+          <div class="type-switch"><label><input type="radio" name="kind" value="novel" checked><span>▤ 小说</span></label><label><input type="radio" name="kind" value="learning"><span>▧ 学习资料</span></label><label><input type="radio" name="kind" value="manga"><span>▥ 漫画</span></label></div>
+          <section id="manga-options" class="manga-options" hidden aria-label="漫画搜索选项">
+            <div class="manga-fields"><label>查找方式<select id="manga-mode"><option value="work">指定作品 · 找各语言版本</option><option value="topic">按题材发现 · 找分类与作品</option></select></label><label>排列方式<select id="manga-sort"><option value="progress">话数较多优先</option><option value="updated">最近更新优先</option><option value="completed">完结优先</option><option value="chinese">中文版本优先</option><option value="relevance">作品匹配优先</option></select></label></div>
+            <fieldset class="manga-languages"><legend>阅读语言</legend><label><input type="checkbox" name="manga-language" value="all" checked>所有可发现语言</label><label><input type="checkbox" name="manga-language" value="zh">简中</label><label><input type="checkbox" name="manga-language" value="zh-hk">繁中</label><label><input type="checkbox" name="manga-language" value="ja">日文</label><label><input type="checkbox" name="manga-language" value="ko">韩文</label><label><input type="checkbox" name="manga-language" value="en">英文</label><label><input type="checkbox" name="manga-language" value="fr">法文</label><label><input type="checkbox" name="manga-language" value="es">西语</label><label><input type="checkbox" name="manga-language" value="ru">俄文</label><label><input type="checkbox" name="manga-language" value="pt-br">葡语</label></fieldset>
+            <details id="manga-filters"><summary>题材与篇幅筛选</summary><div class="manga-fields manga-filter-fields"><label>包含标签<input id="manga-include" maxlength="200" placeholder="如：百合，奇幻"></label><label>排除标签<input id="manga-exclude" maxlength="200" placeholder="如：恐怖"></label><label>连载状态<select id="manga-status"><option value="any">不限</option><option value="ongoing">连载中</option><option value="completed">已完结</option><option value="hiatus">暂停</option><option value="cancelled">已取消</option></select></label><label>篇幅<select id="manga-length"><option value="any">不限</option><option value="long">长篇（至少30话）</option><option value="short">短篇（少于30话）</option><option value="oneshot">单篇标签</option></select></label><label>最少目录话数<input id="manga-min" type="number" min="0" max="10000" value="0"></label></div></details>
+            <p id="manga-help" class="muted">输入中文译名、原名或作品网址，尝试识别其他语言版本。语言未知和进度未知的结果会明确标注。</p>
+          </section>
+          <div class="search-row"><label for="query" class="sr-only">书名或学习主题</label><span class="search-icon">⌕</span><input id="query" name="query" maxlength="240" placeholder="输入书名、课程名称或学习主题…" required autocomplete="off"><button id="submit" class="primary" type="submit">开始查找 <span>↗</span></button></div>
+          <div class="search-bottom"><span><span class="local-dot"></span> 同时尝试 6 条搜索路线</span><details class="options"><summary>补充作者 / 别名</summary><div class="options-fields"><label>作者或讲师<input id="author" maxlength="100" placeholder="选填，提高匹配度"></label><label>别名或其他名称<input id="aliases" maxlength="300" placeholder="选填，用逗号分隔，最多 3 个"></label></div></details></div>
+        </form>
+      </section>
+      <div class="route-strip" id="routes" aria-label="六路执行状态"></div>
+      <div id="notice" role="alert" hidden></div>
+      <section class="task-heading" id="task-heading" hidden><div><span class="eyebrow" id="task-state"></span><h2 id="task-title"></h2><p id="task-meta"></p></div><div class="actions"><button id="cancel" class="secondary" hidden>停止查找</button><button id="check" class="secondary">检查网盘链接</button><a id="export" class="secondary" href="#">导出结果 ↓</a></div></section>
+      <section class="results-layout">
+        <div class="results-main">
+          <div class="results-toolbar"><div class="tabs" role="group" aria-label="筛选结果"><button data-filter="all" class="selected">全部 <span id="total-count">0</span></button><button data-filter="resource">资源链接 <span id="resource-count">0</span></button><button data-filter="clue">来源线索</button><button data-filter="low">低相关 <span id="low-count">0</span></button></div><select id="route-filter" aria-label="按路线筛选"><option value="all">全部路线</option><option value="web">网页搜索</option><option value="forum">论坛发现</option><option value="telegram">Telegram</option><option value="tieba">贴吧</option><option value="drive">网盘链接</option><option value="aggregate">聚合平台</option></select></div>
+          <div id="results" aria-live="polite"><div class="empty"><div class="empty-icon">⌕</div><h3>你想找什么？</h3><p>不需要预先提供论坛或频道。输入名称，<br>系统会尝试发现来源，再跟进相关链接。</p><div class="examples"><button data-example="红楼梦" data-kind="novel">试试：红楼梦 ↗</button><button data-example="Python 入门" data-kind="learning">试试：Python 入门 ↗</button></div></div></div>
+        </div>
+        <aside class="activity-panel"><div class="panel-title"><h3>查找过程</h3><span id="activity-state">等待开始</span></div><p class="activity-caption" id="activity-caption">从检索到线索跟进，每一步都会记录。</p><ol id="events"><li class="waiting-event">提交后查看搜索过程</li></ol><div class="budget" id="budget">公开来源优先 · 有限深度跟进</div></aside>
+      </section>
+      <footer class="main-footer"><span>找到线索是第一步，链接有效与内容完整会分别核实。</span><span>规则规划 · 无需模型密钥</span></footer>
+    </main>
+  </div>
+  <dialog id="tools-dialog"><div class="dialog-heading"><h2>搜索入口状态</h2><button id="close-tools" class="icon-button" aria-label="关闭">×</button></div><p class="muted">连接状态与任务中的实际搜索结果分别记录。</p><div id="tools-list">正在检查…</div><section class="proxy-settings" aria-labelledby="proxy-heading"><h3 id="proxy-heading">Telegram / 漫画资料源代理</h3><p class="muted">检测电脑上的代理地址，确认后保存。漫画资料接口也使用这个代理；不会修改 Windows 系统代理。</p><label for="proxy-address">HTTP 代理地址</label><input id="proxy-address" type="text" maxlength="240" placeholder="http://127.0.0.1:7890" autocomplete="off" spellcheck="false"><select id="proxy-candidates" aria-label="检测到的代理地址" hidden></select><div class="proxy-actions"><button id="proxy-detect" class="secondary">检测本机代理</button><button id="proxy-test" class="secondary">测试 Telegram</button><button id="proxy-save" class="primary">保存并应用</button></div><p id="proxy-message" role="status" aria-live="polite">正在读取配置…</p><p class="muted">留空使用默认网络。支持本机 HTTP / 混合代理端口；TUN、PAC 或 SOCKS 专用端口可能无法自动识别。</p></section><p class="dialog-note">原生贴吧需要连接 OpenCLI 浏览器桥接。论坛当前仅支持公开页面，登录后读取尚未接入。Telegram 当前读取公开频道，私有群组未接入。</p><a class="secondary" href="https://chromewebstore.google.com/detail/opencli/ildkmabpimmkaediidaifkhjpohdnifk" target="_blank" rel="noopener noreferrer">查看 OpenCLI 扩展安装页 ↗</a></dialog>
+</body></html>

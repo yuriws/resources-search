@@ -1,0 +1,10 @@
+__pycache__/
+*.pyc
+node_modules/
+runtime/
+data/
+config.json
+*.log
+dist/
+build/
+tmp*/
