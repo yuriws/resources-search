@@ -11,6 +11,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: windows-portable-release
+  cancel-in-progress: false
+
 jobs:
   build:
     runs-on: windows-latest
