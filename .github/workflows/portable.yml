@@ -44,7 +44,7 @@ jobs:
       - name: Build portable archive
         run: python scripts/build_portable.py
       - name: Verify extracted portable archive
-        run: python scripts/smoke_portable.py dist/resources-search-0.2.0-windows-x64.zip
+        run: python scripts/smoke_portable.py dist/resources-search-0.3.0-windows-x64.zip
       - uses: actions/upload-artifact@v4
         with:
           name: resources-search-windows-x64

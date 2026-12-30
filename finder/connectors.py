@@ -167,7 +167,7 @@ class Connectors:
             return []
         raise ConnectorError("；".join(failures), "unavailable")
 
-    def pansou(self, query, source="all", channels=None, timeout=35, cancel_event=None, on_snapshot=None):
+    def pansou(self, query, source="all", channels=None, timeout=35, cancel_event=None, on_snapshot=None, window=None):
         """Publish callback(rows, status); return merged rows for existing callers.
 
         Each callback receives fresh copies. Status never claims upstream completion.
@@ -176,16 +176,29 @@ class Connectors:
         # Cache polling must not leave three browser engines only ~3s each.
         # Keep a majority of this route's slot for its web fallback.
         reserve = max(0, float(self.config.get("pansou_fallback_reserve", timeout * .55)))
-        deadline = time.monotonic() + max(0, timeout - reserve)
+        deadline = time.monotonic() + max(0, timeout - reserve if window is None else timeout)
         base = self.config.get("pansou_url", "http://127.0.0.1:18888").rstrip("/")
         token = self.config.get("pansou_token", "")
-        if source in {"tg", "all"}:
+        configured, providers = [], set()
+        health_note = ''
+        failures = {}
+        if source in {'tg', 'all'} or window is not None:
             remaining = deadline - time.monotonic()
             if remaining <= 0:
-                raise ConnectorError("PanSou 时间预算已用完", "unavailable")
-            health = request_json(base + "/api/health", timeout=min(5, remaining), token=token, cancel_event=cancel_event)
-            if source == "tg" and health.get("tg", {}).get("reachable") is False:
-                raise ConnectorError("Telegram 网络不可达：" + str(health["tg"].get("reason", "连接失败")), "network_unavailable")
+                raise ConnectorError('PanSou 时间预算已用完', 'unavailable')
+            try:
+                health = request_json(base + '/api/health', timeout=min(4, remaining/4), token=token, cancel_event=cancel_event)
+            except ConnectorError as exc:
+                if source == 'tg' or exc.code == 'cancelled':
+                    raise
+                health_note, health = str(exc)[:150], {}
+            for group in ('plugins', 'channels'):
+                if (group == 'plugins' and source != 'tg') or (group == 'channels' and source != 'plugin'):
+                    configured.extend(str(v) for v in (health.get(group) or [])[:100])
+            if source == 'all' and health.get('tg', {}).get('reachable') is False:
+                failures['Telegram'] = '公开频道网络不可达'
+            if source == 'tg' and health.get('tg', {}).get('reachable') is False:
+                raise ConnectorError('Telegram 网络不可达：' + str(health['tg'].get('reason','连接失败')), 'network_unavailable')
         body = {"kw": query, "res": "all", "src": source}
         if channels:
             body["channels"] = channels
@@ -194,16 +207,22 @@ class Connectors:
         interval = max(.001, float(self.config.get("pansou_poll_interval", 3)))
         max_polls = max(1, min(30, int(self.config.get("pansou_max_snapshots", 6))))
 
+        retries = 0
+        if window is not None:
+            max_polls = window
+
         def publish(state, **extra):
             if on_snapshot:
-                notes = {"polling": "正在收集后到的缓存结果；上游未提供完成标记。",
+                notes = {"retrying":"请求超时，保留已收集结果并自动重试。", "polling": "正在收集后到的缓存结果；上游未提供完成标记。",
                          "poll_limit": "已达到本轮快照次数，之后仍可能有新结果。",
-                         "budget_exhausted": "PanSou 收集时间已结束，已为网页回退预留时间。",
+                         "budget_exhausted": "本轮采集时间已到，已保留返回结果。",
                          "cancelled": "已停止收集，已发现结果已保留。",
-                         "error": "后续快照读取失败，已发现结果已保留。"}
+                         "error": "读取失败，已保留此前结果。"}
+                finished = polls > 0 and state in {'poll_limit','budget_exhausted'}
                 on_snapshot(deepcopy(rows), dict(query=query, state=state, polls=polls,
-                            snapshots=polls, polling=state == "polling", note=notes[state],
-                            partial=True, complete=False, **extra))
+                            snapshots=polls, retries=retries, configured=configured, providers=sorted(providers),
+                            health_note=health_note, failures=failures, raw_links=len(rows), polling=state in {'polling','retrying'}, note=notes[state],
+                            partial=not finished, round_complete=finished, complete=False, **extra))
 
         while True:
             if cancel_event is not None and cancel_event.is_set():
@@ -216,14 +235,27 @@ class Connectors:
                     raise ConnectorError("PanSou 时间预算已用完", "unavailable")
                 return rows
             try:
-                snapshot = parse_pansou(request_json(base + "/api/search", body, timeout=min(35, remaining), token=token, cancel_event=cancel_event))
+                snapshot = parse_pansou(request_json(base + "/api/search", body, timeout=min(35, remaining if retries >= 2 else max(.05, remaining * .6)), token=token, cancel_event=cancel_event))
             except ConnectorError as exc:
+                timed_out = exc.code == 'timeout' or any(v in str(exc).lower() for v in ('超时','timeout','timed out'))
+                delay = .35 * (retries + 1)
+                if timed_out and retries < 2 and deadline - time.monotonic() > delay + .2:
+                    retries += 1
+                    publish('retrying')
+                    if cancel_event is None:
+                        time.sleep(delay)
+                    else:
+                        cancel_event.wait(delay)
+                    continue
                 publish("cancelled" if exc.code == "cancelled" else "error", error=str(exc), error_code=exc.code)
                 if not polls:
                     raise
                 return rows
             polls += 1
             for row in snapshot:
+                name = row.get('provider','').removeprefix('pansou:')
+                if name and name != 'unknown':
+                    providers.add(name)
                 key = row["url"]
                 evidence = {name: row[name] for name in ("provider", "source_url", "published_at", "password") if row.get(name)}
                 if key not in seen:

@@ -18,8 +18,8 @@ class ReleaseTests(unittest.TestCase):
             (root / 'dist').mkdir()
             (root / 'docs').mkdir()
             (root / 'docs/release-notes.md').write_text('release', encoding='utf-8')
-            names = ['resources-search-0.2.0-windows-x64.zip',
-                     'resources-search-0.2.0-source.zip', 'SHA256SUMS.txt']
+            names = ['resources-search-0.3.0-windows-x64.zip',
+                     'resources-search-0.3.0-source.zip', 'SHA256SUMS.txt']
             assets = []
             for name in names:
                 data = name.encode()
@@ -52,7 +52,7 @@ class ReleaseTests(unittest.TestCase):
                     contextlib.redirect_stdout(io.StringIO()):
                 release_portable.main()
             self.assertFalse(state['draft'])
-            self.assertEqual(state['tag_name'], 'v0.2.0')
+            self.assertEqual(state['tag_name'], 'v0.3.0')
 
 
 if __name__ == '__main__':

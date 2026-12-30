@@ -38,6 +38,19 @@ class ServerTests(unittest.TestCase):
         except urllib.error.HTTPError as exc:
             return exc.code, json.load(exc)
 
+    def test_retry_mode_http(self):
+        status, _ = self.post('/api/tasks', {'query':'Atlas','mode':'bogus'})
+        self.assertEqual(status,400)
+        task = self.engine.create('Atlas',start=False,mode='quick')
+        path = '/api/tasks/' + task['id'] + '/retry'
+        self.assertEqual(self.post(path, {'route':'web'})[0],400)
+        self.engine.run(task['id'])
+        self.assertEqual(self.post(path, {'route':'unknown'})[0],400)
+        code, result = self.post(path, {'route':'aggregate','mode':'deep'})
+        self.assertEqual(code,200)
+        self.assertEqual(result['mode'],'deep')
+        self.assertEqual(result['retry_route'],'aggregate')
+
     def test_invalid_input_does_not_create_task(self):
         code, data = self.post("/api/tasks", {"query": " "})
         self.assertEqual(code, 400)

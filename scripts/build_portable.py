@@ -14,7 +14,7 @@ import urllib.request
 import zipfile
 
 ROOT = Path(__file__).resolve().parent.parent
-VERSION = '0.2.0'
+VERSION = '0.3.0'
 NAME = f'resources-search-{VERSION}-windows-x64'
 TOP_LEVEL = {'README.md', 'THIRD_PARTY.md', 'LICENSE', '.gitignore', 'app.py', 'portable.py',
              'start.cmd', 'setup.cmd', 'setup_tools.py', 'package.json', 'package-lock.json', 'config.example.json'}

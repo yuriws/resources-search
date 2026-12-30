@@ -2,7 +2,7 @@
 
 适用 Windows 10/11 x64，电脑已安装 Microsoft Edge 或 Google Chrome。内置 Python、Node、OpenSERP、PanSou 和 OpenCLI，无需自行安装这些运行环境，也不需要运行 setup.cmd。
 
-1. 下载 `resources-search-0.2.0-windows-x64.zip`，完整解压到有写入权限的文件夹。
+1. 下载 `resources-search-0.3.0-windows-x64.zip`，完整解压到有写入权限的文件夹。
 2. 双击 `start.cmd`。请勿在压缩包预览窗口内直接运行。
 3. 浏览器自动打开 http://127.0.0.1:17860/ 。若未打开，手动访问这个地址。
 4. 保留启动窗口；结束时在窗口按 Ctrl+C，或关闭启动窗口。只关闭网页不会退出程序。
@@ -42,3 +42,9 @@ python scripts/build_portable.py
 ZIP 内 `BUILD-MANIFEST.json` 记录组件版本和文件 SHA256；`licenses/`、各组件目录和 npm 包内保留第三方许可。PanSou 的本地修改仅将监听地址限制为 127.0.0.1，具体见 setup_tools.py 和 THIRD_PARTY.md。
 
 仓库 Actions 中的 Windows portable release 可手动构建。默认仅生成供下载的构建产物；选中 publish 才会在全部测试和整包检查通过后发布当前版本。已公开的版本不会被覆盖，下次发布需提升 scripts/build_portable.py 中的 VERSION，并更新工作流的验证文件名和发行说明。
+
+## 搜索模式与单独重搜
+
+搜索栏可以选择快速（30 秒）、标准（默认 90 秒）、深度（240 秒），均为本轮预算，不要求等满。网盘和聚合会并行补搜网页，PanSou 最多使用 90% 的任务时间，最多读取 5 / 15 / 40 次；查询超时在剩余时间允许时最多重试两次。先到的结果立即合并，停止时保留已收集的链接。
+
+展开任一路线，查阅网页补搜、服务配置及有返回的来源。PanSou 没有逐源完成标志；本轮结束不表示全网都搜完了。各渠道计数可以重叠，总数按网址去重。任务结束后选择模式，再点「仅重搜」可保留历史结果并更新该路线。其他路线的失败状态仍会影响任务汇总。

@@ -53,7 +53,10 @@ class ConnectorTests(unittest.TestCase):
         self.assertEqual(request.call_count, 3)
         self.assertEqual(statuses[-1]["snapshots"], 3)
         self.assertFalse(statuses[-1]["polling"])
-        self.assertTrue(all(state["partial"] and not state["complete"] for state in statuses))
+        self.assertTrue(all(not state['complete'] for state in statuses))
+        self.assertTrue(all(state['partial'] for state in statuses[:-1]))
+        self.assertFalse(statuses[-1]['partial'])
+        self.assertTrue(statuses[-1]['round_complete'])
 
     def test_pansou_request_reserves_web_fallback_budget(self):
         with patch("finder.connectors.request_json", return_value={"results": []}) as request:

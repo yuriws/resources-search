@@ -59,6 +59,32 @@ function manualRouteEntries(key,route,task) {
   }
   return section;
 }
+function routeTitle(route, disk, shares) {
+  const cache=route.pansou;
+  if(['queued','cancelled','interrupted','error'].includes(route.status))return states[route.status];
+  if(route.status==='running'){
+    if(cache?.state==='retrying')return '超时重试中';
+    if(cache?.polling)return '等待上游 · 后台收集';
+    return '正在查找';
+  }
+  if(cache?.state==='error')return /超时|timeout|timed out/i.test(cache.error||cache.error_code)?'PanSou 请求超时':'PanSou 不可用';
+  if(disk){
+    if(route.status==='unavailable')return '服务不可用';
+    if(route.fallback_note)return /超时|timeout/i.test(route.fallback_note)?'网页补搜超时':'网页补搜未完成';
+    if(route.status==='partial'&&!['budget_exhausted','poll_limit'].includes(cache?.state))return '查询未完成';
+    return shares?'本轮完成':'未找到网盘链接';
+  }
+  return states[route.status]||route.status;
+}
+async function retryRoute(key,button){
+  const id=current.id,version=viewVersion;
+  button.disabled=true;
+  try{
+    await api(`/api/tasks/${id}/retry`,{route:key,mode:$('#search-mode').value});
+    if(version!==viewVersion||selectedId!==id)return;
+    notice();await selectTask(id);
+  }catch(error){if(version===viewVersion)notice(error.message);button.disabled=false;}
+}
 function renderRoutes(routes={}) {
   for(const [i,[key,label]] of Object.entries(labels).entries()) {
     const route=routes[key]||{status:'queued',count:0};
@@ -67,7 +93,13 @@ function renderRoutes(routes={}) {
     card.className='route-card '+route.status;
     const summary=node('summary');const top=node('div',undefined,'route-top');
     top.append(node('span','0'+(i+1),'route-number'),node('span',label));
-    const status=node('div',undefined,'route-status');status.append(node('span',states[route.status]||route.status),node('b',route.count?route.count+' 候选':''));summary.append(top,status);
+    const rows=(current?.candidates||[]).filter(r=>(r.routes||[r.route]).includes(key));
+    const countKind=kind=>rows.filter(r=>r.kind===kind).length;
+    const shares=countKind('share'),disk=['drive','aggregate'].includes(key);
+    const status=node('div',undefined,'route-status');
+    status.append(node('span',routeTitle(route,disk,shares)),node('b',route.count?route.count+' 候选':''));summary.append(top,status);
+    if(routes[key])summary.append(node('div',`网盘 ${shares} · 文件 ${countKind('file')} · 线索 ${countKind('clue')}`,'route-coverage'));
+    if(route.pansou?.retries)summary.append(node('div',`已自动重试 ${route.pansou.retries} 次`,'route-coverage'));
     if(route.channels){const social=Object.entries(route.channels).filter(([key])=>key!=='general');summary.append(node('div',`社交平台索引 ${social.filter(([,c])=>c.executed_queries?.length).length} / ${social.length} 已尝试`,'route-coverage'));}
     if(route.native)summary.append(node('div','原生入口：'+(states[route.native.status]||route.native.status),'route-coverage'));
     const body=node('div',undefined,'route-detail');body.append(node('p',route.scope||'等待执行'));
@@ -75,8 +107,21 @@ function renderRoutes(routes={}) {
     if(route.note)body.append(node('p',route.note,'route-error'));
     if(route.pansou){
       const cache=route.pansou;
-      body.append(node('p',`PanSou 已读取 ${cache.snapshots||0} 次快照 · ${cache.polling?'等待后续结果':cache.partial?'本轮收集已结束，上游可能仍有后到结果':'本轮收集已结束'}`));
-      if(cache.note)body.append(node('p',cache.note,'muted'));
+      const stage=cache.polling?'后台收集中':cache.state==='error'?'读取失败':cache.state==='cancelled'?'已停止':cache.state==='budget_exhausted'?'已到采集时限':'本轮采集结束';
+      body.append(node('p',`PanSou · ${stage} · 已读取 ${cache.snapshots||0} 次 · 自动重试 ${cache.retries||0} 次`));
+      if(cache.error)body.append(node('p',cache.error,'route-error'));
+      if(cache.note&&cache.note!==route.note)body.append(node('p',cache.note,'muted'));
+      for(const [name,reason] of Object.entries(cache.failures||{}))body.append(node('p',`${name}：${reason}`,'route-error'));
+      if(cache.health_note)body.append(node('p','来源配置读取失败：'+cache.health_note));
+      if(cache.configured?.length)body.append(node('p','服务已配置：'+cache.configured.join('、')));
+      if(cache.providers)body.append(node('p',`返回链接的来源：${cache.providers.join('、')||'暂无'}（筛选前 ${cache.raw_links||0} 条）`));
+      body.append(node('p','上游未报告逐个来源的执行状态，未返回链接不代表失败。','muted'));
+    }
+    if(route.fallback)body.append(node('p','网页补搜：'+states[route.fallback]));
+    if(routes[key]&&current&&!current.seed_unresolved){
+      const retry=node('button','仅重搜'+label,'secondary retry-route');retry.type='button';
+      retry.disabled=['running','queued'].includes(current.status);
+      retry.onclick=()=>retryRoute(key,retry);body.append(retry);
     }
     body.append(node('p',`${route.resource_count||0} 个资源入口；候选数可能与其他路线重合。`));
     if(route.executed_queries){
@@ -184,10 +229,13 @@ function renderTask(task) {
   MangaUI.onTask(task);
   const entries=task.candidates.filter(r=>['share','file'].includes(r.kind)).length,verified=task.candidates.filter(r=>r.content_match==='verified').length;
   $('#task-meta').textContent=task.kind==='manga'?`漫画 · ${task.manga?.mode==='topic'?'按题材发现':'指定作品'} · ${task.manga_works?.length||0} 部候选作品 · ${task.candidates.filter(r=>r.manga?.page_type==='tag_list').length} 个分类入口 · ${task.budget.pages_read} 个页面已跟进`:`${task.kind==='novel'?'小说':'学习资料'} · ${entries} 个资源入口 · ${verified} 个内容已核实 · ${task.budget.pages_read} 个页面已跟进`;
+  const shares=task.candidates.filter(r=>r.kind==='share').length;
+  $('#task-meta').textContent+=` · 网盘分享 ${shares} · 文件 ${entries-shares} · 网页线索 ${task.candidates.length-entries}`;
+  if(task.mode)$('#task-state').textContent+=` · ${{quick:'快速',standard:'标准',deep:'深度'}[task.mode]}${task.retry_route?' · 单独重搜'+labels[task.retry_route]:''}`;
   $('#export').href=`/api/tasks/${task.id}/export`;const active=['queued','running'].includes(task.status);$('#cancel').hidden=!active;$('#check').disabled=active||!task.candidates.some(r=>r.kind==='share');
   $('#activity-state').textContent=active?'执行中':'本机已保存';$('#activity-caption').textContent=active?'正在尝试不同入口，跟进主题相关的链接。':'展开路线卡片提示与发现路径，查看实际覆盖范围。';
   const elapsed=task.elapsed_seconds??(task.started_at?Math.max(0,Math.round((Date.now()-Date.parse(task.started_at))/1000)):null);
-  $('#budget').textContent=`页面跟进 ${task.budget.pages_read} / ${task.budget.page_limit} · 最多 ${task.budget.depth_limit} 层线索`+(elapsed!==null?` · 已用 ${elapsed} 秒`:'');
+  $('#budget').textContent=(task.budget.time_limit?`上限 ${task.budget.time_limit} 秒 · `:'')+`页面跟进 ${task.budget.pages_read} / ${task.budget.page_limit} · 最多 ${task.budget.depth_limit} 层线索`+(elapsed!==null?` · 已用 ${elapsed} 秒`:'');
   renderRoutes(task.routes);renderResults();
   $('#events').replaceChildren(...task.events.slice(-18).reverse().map(event=>{const li=node('li',event.message);li.append(node('small',formatTime(event.time)+(event.route?' · '+labels[event.route]:'')));return li;}));
   if(task.error)notice(task.error);
@@ -195,7 +243,7 @@ function renderTask(task) {
 }
 async function loadHistory() {try{const data=await api('/api/tasks');$('#history-count').textContent=data.tasks.length;if(!data.tasks.length)return;$('#history').replaceChildren(...data.tasks.map(task=>{const b=node('button',undefined,'history-item'+(task.id===selectedId?' active':''));b.dataset.id=task.id;b.append(node('strong',task.query),node('small',(states[task.status]||task.status)+' · '+task.count+' 个候选'));b.onclick=()=>selectTask(task.id);return b;}));}catch(error){notice(error.message);}}
 async function selectTask(id,poll=false) {clearTimeout(pollTimer);if(!poll)notice();const version=++viewVersion;selectedId=id;taskRequest?.abort();taskRequest=new AbortController();try{const task=await api('/api/tasks/'+id,undefined,{signal:taskRequest.signal});if(version!==viewVersion||selectedId!==id)return;renderTask(task);if(['running','queued'].includes(task.status))pollTimer=setTimeout(()=>selectTask(id,true),1800);else await loadHistory();}catch(error){if(error.name!=='AbortError'&&version===viewVersion)notice(error.message);}}
-$('#search-form').onsubmit=async(event)=>{event.preventDefault();clearTimeout(pollTimer);taskRequest?.abort();const version=++viewVersion;notice();$('#submit').disabled=true;try{const body={query:$('#query').value.trim(),kind:document.querySelector('[name=kind]:checked').value,author:$('#author').value.trim(),aliases:$('#aliases').value.split(/[,，]/).map(x=>x.trim()).filter(Boolean)};if(body.kind==='manga')body.manga=MangaUI.options();const task=await api('/api/tasks',body);if(version!==viewVersion){await loadHistory();return;}$('.options').open=false;renderTask(task);await loadHistory();if(version===viewVersion)selectTask(task.id);}catch(error){if(version===viewVersion)notice(error.message);}finally{$('#submit').disabled=false;}};
+$('#search-form').onsubmit=async(event)=>{event.preventDefault();clearTimeout(pollTimer);taskRequest?.abort();const version=++viewVersion;notice();$('#submit').disabled=true;try{const body={mode:$('#search-mode').value,query:$('#query').value.trim(),kind:document.querySelector('[name=kind]:checked').value,author:$('#author').value.trim(),aliases:$('#aliases').value.split(/[,，]/).map(x=>x.trim()).filter(Boolean)};if(body.kind==='manga')body.manga=MangaUI.options();const task=await api('/api/tasks',body);if(version!==viewVersion){await loadHistory();return;}$('.options').open=false;renderTask(task);await loadHistory();if(version===viewVersion)selectTask(task.id);}catch(error){if(version===viewVersion)notice(error.message);}finally{$('#submit').disabled=false;}};
 $('#cancel').onclick=async()=>{try{await api(`/api/tasks/${current.id}/cancel`,{});notice('已请求停止，当前上游请求结束后停止跟进。');}catch(error){notice(error.message);}};
 $('#check').onclick=async()=>{const id=current.id,version=viewVersion;$('#check').disabled=true;$('#check').textContent='正在检查…';try{const task=await api(`/api/tasks/${id}/check`,{});if(version!==viewVersion||selectedId!==id)return;renderTask(task);notice('已更新链接状态。链接有效不代表内容完整或完全匹配。');}catch(error){if(version===viewVersion)notice(error.message);}finally{$('#check').textContent='检查网盘链接';$('#check').disabled=!current||['running','queued'].includes(current.status)||!current.candidates.some(r=>r.kind==='share');}};
 document.querySelectorAll('[data-filter]').forEach(button=>button.onclick=()=>{filter=button.dataset.filter;document.querySelectorAll('[data-filter]').forEach(b=>b.classList.toggle('selected',b===button));renderResults();});

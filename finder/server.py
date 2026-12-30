@@ -87,9 +87,11 @@ def make_server(engine, static_dir, port=17860, settings=None):
                         return self.send(200, settings.test(body.get('telegram_proxy')))
                     return self.send(200, settings.save(body.get('telegram_proxy')))
                 if path == "/api/tasks":
-                    return self.send(201, engine.create(body.get("query", ""), body.get("kind", "novel"), body.get("author", ""), body.get("aliases", []), manga=body.get('manga')))
+                    return self.send(201, engine.create(body.get("query", ""), body.get("kind", "novel"), body.get("author", ""), body.get("aliases", []), manga=body.get('manga'), mode=body.get('mode','standard')))
                 parts = path.strip("/").split("/")
                 if len(parts) == 4 and parts[:2] == ["api", "tasks"]:
+                    if parts[3] == 'retry':
+                        return self.send(200, engine.retry(parts[2], body.get('route'), body.get('mode')))
                     if parts[3] == "cancel":
                         engine.cancel(parts[2])
                         return self.send(200, engine.get(parts[2]))

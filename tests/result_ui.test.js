@@ -43,3 +43,16 @@ test('late inspection response cannot overwrite newer checks in the same task',a
   finishes[0]({id:'one',manga_check_revision:1,checks:['a']});await a;
   assert.deepEqual(context.current.checks,['a','b']);
 });
+
+test('disk status separates collection, timeout, empty and successful rounds',()=>{
+  const ctx={states:{cancelled:'已停止'}};
+  vm.runInNewContext(source.slice(source.indexOf('function routeTitle('),source.indexOf('async function retryRoute(')),ctx);
+  const title=(status,pansou,shares=0)=>ctx.routeTitle({status,pansou},true,shares);
+  assert.equal(title('running',{polling:true}),'等待上游 · 后台收集');
+  assert.equal(title('running',{state:'retrying'}),'超时重试中');
+  assert.equal(title('partial',{state:'error',error:'请求超时'}),'PanSou 请求超时');
+  assert.equal(title('found',{state:'poll_limit'}),'未找到网盘链接');
+  assert.equal(title('found',{state:'budget_exhausted'},1),'本轮完成');
+  assert.equal(title('unavailable',{state:'error'}),'PanSou 不可用');
+  assert.equal(title('cancelled',{polling:true}),'已停止');
+});

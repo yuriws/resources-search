@@ -23,7 +23,7 @@
             <p id="manga-help" class="muted">输入中文译名、原名或作品网址，尝试识别其他语言版本。语言未知和进度未知的结果会明确标注。</p>
           </section>
           <div class="search-row"><label for="query" class="sr-only">书名或学习主题</label><span class="search-icon">⌕</span><input id="query" name="query" maxlength="240" placeholder="输入书名、课程名称或学习主题…" required autocomplete="off"><button id="submit" class="primary" type="submit">开始查找 <span>↗</span></button></div>
-          <div class="search-bottom"><span><span class="local-dot"></span> 同时尝试 6 条搜索路线</span><details class="options"><summary>补充作者 / 别名</summary><div class="options-fields"><label>作者或讲师<input id="author" maxlength="100" placeholder="选填，提高匹配度"></label><label>别名或其他名称<input id="aliases" maxlength="300" placeholder="选填，用逗号分隔，最多 3 个"></label></div></details></div>
+          <div class="search-bottom"><span><span class="local-dot"></span> 同时尝试 6 条搜索路线</span><label class="mode-picker">搜索模式 <select id="search-mode"><option value="quick">快速 · 30 秒</option><option value="standard" selected>标准 · 90 秒</option><option value="deep">深度 · 4 分钟</option></select></label><details class="options"><summary>补充作者 / 别名</summary><div class="options-fields"><label>作者或讲师<input id="author" maxlength="100" placeholder="选填，提高匹配度"></label><label>别名或其他名称<input id="aliases" maxlength="300" placeholder="选填，用逗号分隔，最多 3 个"></label></div></details></div>
         </form>
       </section>
       <div class="route-strip" id="routes" aria-label="六路执行状态"></div>

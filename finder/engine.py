@@ -17,6 +17,10 @@ from .social import platform_for_url
 from . import manga as manga_rules
 
 
+MODES = {'quick': 30, 'standard': 90, 'deep': 240}
+DISK_ROUTES = {'drive', 'aggregate'}
+
+
 class Engine:
     def __init__(self, data_dir, connectors, config=None):
         self.data_dir = Path(data_dir)
@@ -65,7 +69,9 @@ class Engine:
             tmp.write_text(json.dumps(task, ensure_ascii=False, indent=2), encoding="utf-8")
             tmp.replace(path)
 
-    def create(self, query, kind="novel", author="", aliases=None, start=True, manga=None):
+    def create(self, query, kind="novel", author="", aliases=None, start=True, manga=None, mode=None):
+        if mode is not None and (not isinstance(mode, str) or mode not in MODES):
+            raise ValueError('无效搜索模式')
         options=manga_rules.normalize_options(manga) if kind=='manga' else None
         plan = build_plan(query, kind, author, aliases, manga=options)
         seed=''
@@ -88,7 +94,7 @@ class Engine:
             if sum(t["status"] in {"queued", "running"} for t in self.tasks.values()) >= 2:
                 raise ValueError("已有两个查找任务进行中，请等待或取消后重试")
             task_id = uuid.uuid4().hex
-            task = {"id": task_id, "query": query.strip(), "kind": kind, "author": author.strip(), "aliases": aliases or [],
+            task = {"id": task_id, "mode": mode, "query": query.strip(), "kind": kind, "author": author.strip(), "aliases": aliases or [],
                     "created_at": now(), "status": "queued", "plan": plan, "candidates": [], "events": [],
                     "budget": {"pages_read": 0, "page_limit": self.config.get("page_budget", 12), "depth_limit": 2},
                     "routes": {key: {"label": label, "status": "queued", "count": 0, "resource_count": 0, "queries": plan[key], "executed_queries": [], "scope": "等待执行", "note": ""} for key, label in ROUTES.items()}}
@@ -114,6 +120,38 @@ class Engine:
         with self.lock:
             return [{k: task[k] for k in ["id", "query", "kind", "status", "created_at", "updated_at"]} | {"count": len(task["candidates"])}
                     for task in sorted(self.tasks.values(), key=lambda x: x["created_at"], reverse=True)[:50]]
+
+    def retry(self, task_id, route, mode=None):
+        with self.lock:
+            self.get(task_id)
+            task = self.tasks[task_id]
+            if not isinstance(route, str) or route not in ROUTES or route not in task['routes']:
+                raise ValueError('无效路线')
+            if mode is not None and (not isinstance(mode, str) or mode not in MODES):
+                raise ValueError('无效搜索模式')
+            if task['status'] in {'queued','running'} or task.get('seed_unresolved'):
+                raise ValueError('请等待当前查询结束，或先识别漫画名称')
+            if sum(t['status'] in {'queued','running'} for t in self.tasks.values()) >= 2:
+                raise ValueError('已有两个查找任务进行中')
+            old = task['routes'][route]
+            fresh = dict(label=ROUTES[route], status='queued', count=old['count'],
+                         resource_count=old.get('resource_count',0), queries=task['plan'][route],
+                         executed_queries=[], scope='等待重搜', note='')
+            if route == 'web':
+                channels = old.get('channels') or build_web_channels(task['query'],task['kind'],task['author'],task['aliases'],manga=task.get('manga'))
+                fresh['channels'] = {k:dict(c,status='queued',count=0,resource_count=0,executed_queries=[],note='') for k,c in channels.items()}
+            task['routes'][route] = fresh
+            task.update(status='queued',mode=mode or task.get('mode') or 'standard',retry_route=route)
+            for field in ('error','finished_at','elapsed_seconds','started_at'):
+                task.pop(field,None)
+            task['budget']['pages_read'] = 0
+            self.stops[task_id] = threading.Event()
+            self.event(task_id, '单独重搜，保留已发现的结果', route)
+            self.pool.submit(self.run,task_id)
+            return self.get(task_id)
+
+    def _duration(self, task_id):
+        return MODES.get(self.tasks[task_id].get('mode'), self.config.get('task_timeout',180))
 
     def cancel(self, task_id):
         self.get(task_id)
@@ -311,9 +349,8 @@ class Engine:
         keys = [key for key, channel in channels.items() if key != "general" or not channel["executed_queries"]]
 
         def search_channel(key):
-            # Default: general queries retain 39s; each platform gets up to26s.
-            # With two workers all seven jobs fit in the117s search window.
-            duration = self.config.get("task_timeout", 180) * .65
+            # Scale public web slots with the selected budget.
+            duration = self._duration(task_id) * .65
             slot = duration / (3 if key == "general" else 4.5)
             self._search_web_channel(task_id, key, min(deadline, time.monotonic() + slot))
 
@@ -330,24 +367,74 @@ class Engine:
         status = "cancelled" if self.stops[task_id].is_set() else "unavailable" if unavailable else "partial" if incomplete else "found" if any(c["count"] for c in channels.values()) else "no_match"
         self._route_update(task_id, "web", status=status, note=("部分子渠道未完成：" + "、".join(incomplete)) if incomplete else "")
 
+    def _disk_search(self, task_id, route, deadline):
+        task = self.get(task_id)
+        stop = self.stops[task_id]
+        source = 'all' if route == 'drive' else 'plugin'
+        scope = '插件和公开频道' if source == 'all' else '聚合插件'
+        self._route_update(task_id,route,status='running',scope='PanSou '+scope+' + 并行网页补搜',fallback='running')
+        self.event(task_id,'后台收集 PanSou '+scope,route)
+        state = {}
+        previous = []
+
+        def snapshot(rows, info):
+            nonlocal state, previous
+            state = dict(info)
+            if rows and rows != previous and not stop.is_set():
+                self._add(task_id,rows,route)
+                previous = rows
+            self._route_update(task_id,route,pansou=state)
+            if state.get('state') == 'retrying':
+                self.event(task_id,'PanSou 请求超时，自动重试第 %s 次' % state['retries'],route)
+
+        def collect():
+            remaining = deadline - time.monotonic()
+            if remaining <= 0 or stop.is_set():
+                return ['未能在时限内开始采集'], False
+            try:
+                rows = self.tools.pansou(task['query'],source,timeout=remaining,cancel_event=stop,
+                    window={'quick':5,'standard':15,'deep':40}.get(task.get('mode'),6),on_snapshot=snapshot)
+                if rows and rows != previous and not stop.is_set():
+                    self._add(task_id,rows,route)
+                if state.get('state') == 'error' or (state.get('partial') and state.get('state') not in {'poll_limit','budget_exhausted'}):
+                    return [state.get('error') or state.get('note') or '上游未完成'],bool(state.get('snapshots'))
+                return [], True
+            except ConnectorError as exc:
+                if state.get("state") not in {"error", "cancelled"}:
+                    snapshot([],dict(state='error',error=str(exc),error_code=exc.code,polling=False))
+                return [str(exc)],False
+
+        with ThreadPoolExecutor(max_workers=1,thread_name_prefix='pansou') as worker:
+            native = worker.submit(collect)
+            web_deadline = min(deadline,time.monotonic()+self._duration(task_id)*.45)
+            errors, successes = self._public_queries(task_id,route,task,web_deadline)
+            self._route_update(task_id,route,fallback='partial' if errors and successes else 'unavailable' if errors else 'completed',
+                               fallback_note='；'.join(errors)[:300])
+            native_errors, ok = native.result()
+        errors = native_errors + errors
+        count = self.get(task_id)['routes'][route]['count']
+        status = 'partial' if errors and (ok or successes) else 'unavailable' if errors else 'found' if count else 'no_match'
+        self._route_update(task_id,route,status='cancelled' if stop.is_set() else status,note='；'.join(errors)[:500])
+
     def _search_route(self, task_id, route, deadline):
         if not self._alive(task_id, deadline):
             if route == "web":
                 self._finish_web_channels(task_id)
             return
         task = self.get(task_id)
+        if route in DISK_ROUTES:
+            return self._disk_search(task_id,route,deadline)
         task_started = time.monotonic()
-        deadline = min(deadline, task_started + self.config.get("task_timeout", 180) * .65 / (1 if route == "web" else 3))
+        deadline = min(deadline, task_started + self._duration(task_id) * .65 / (1 if route == "web" else 3))
         if route == "web":
             self._search_web(task_id, deadline)
             return
         self._route_update(task_id, route, status="running", scope="公开网页索引；按剩余预算执行主题和别名查询")
         errors, successes, count = [], 0, 0
         pansou_state = {}
-        if route in {"aggregate", "drive", "telegram"}:
-            if route == "telegram":
-                self._route_update(task_id, route, native={"status": "checking", "note": "正在检查公开频道连接"})
-            self.event(task_id, "查询 PanSou " + ("已配置公开频道" if route == "telegram" else "聚合插件"), route)
+        if route == "telegram":
+            self._route_update(task_id, route, native={"status": "checking", "note": "正在检查公开频道连接"})
+            self.event(task_id, "查询 PanSou 已配置公开频道", route)
             try:
                 def snapshot(rows, state):
                     nonlocal count
@@ -355,16 +442,14 @@ class Engine:
                     if self._alive(task_id, deadline):
                         count += len(self._add(task_id, rows, route))
                     self._route_update(task_id, route, pansou=dict(pansou_state))
-                rows = self.tools.pansou(task["query"], "tg" if route == "telegram" else "plugin" if route == "aggregate" else "all", timeout=max(.05, deadline - time.monotonic()), cancel_event=self.stops[task_id], on_snapshot=snapshot)
+                rows = self.tools.pansou(task["query"], "tg", timeout=max(.05, deadline - time.monotonic()), cancel_event=self.stops[task_id], on_snapshot=snapshot)
                 count += len(self._add(task_id, rows, route))
                 successes += 1
                 self._route_update(task_id, route, scope="PanSou 已配置来源 + 公开网页发现；不代表全平台索引")
-                if route == "telegram":
-                    self._route_update(task_id, route, native={"status": "ready", "note": "公开频道接口已返回；不包含私有群或账号全局搜索"})
+                self._route_update(task_id, route, native={"status": "ready", "note": "公开频道接口已返回；不包含私有群或账号全局搜索"})
             except ConnectorError as exc:
                 errors.append(str(exc))
-                if route == "telegram":
-                    self._route_update(task_id, route, native={"status": exc.code, "note": str(exc)})
+                self._route_update(task_id, route, native={"status": exc.code, "note": str(exc)})
         if route == "tieba" and self.config.get("native_tieba", True) and self._alive(task_id, deadline):
             self._route_update(task_id, route, native={"status": "checking", "note": "正在检查浏览器桥接"})
             self.event(task_id, "尝试贴吧原生搜索（第一页）", route)
@@ -378,6 +463,21 @@ class Engine:
                 errors.append(str(exc))
                 self._route_update(task_id, route, native={"status": exc.code, "note": str(exc)})
                 self.event(task_id, "原生搜索不可用，继续查询贴吧公开索引", route)
+        public_errors, public_successes = self._public_queries(task_id,route,task,deadline)
+        errors.extend(public_errors)
+        successes += public_successes
+        count = self.get(task_id)['routes'][route]['count']
+        if pansou_state.get("partial") and pansou_state.get("state") not in {"poll_limit", "budget_exhausted"}:
+            errors.append(pansou_state.get("note") or "上游只提供缓存快照，可能仍有后到结果")
+        status = "partial" if errors and successes else "unavailable" if errors else "found" if count else "no_match"
+        if not self._alive(task_id, deadline):
+            status = "cancelled" if self.stops[task_id].is_set() else "partial" if successes or count else "unavailable"
+            if status != "cancelled":
+                errors.append("本路线搜索预算已用完；保留已发现线索并继续页面跟进")
+        self._route_update(task_id, route, status=status, note="；".join(dict.fromkeys(errors))[:600])
+
+    def _public_queries(self, task_id, route, task, deadline):
+        errors, successes = [], 0
         executed = []
         for query in task["plan"][route]:
             if not self._alive(task_id, deadline):
@@ -389,18 +489,13 @@ class Engine:
                 remaining_queries = len(task["plan"][route]) - len(executed) + 1
                 timeout = max(.05, (deadline - time.monotonic()) / remaining_queries)
                 rows = self.tools.search(query, limit=6, timeout=timeout, match_terms=self._terms(task), cancel_event=self.stops[task_id])
-                count += len(self._add(task_id, rows, route))
+                self._add(task_id, rows, route)
                 successes += 1
             except ConnectorError as exc:
                 errors.append(str(exc))
-        if pansou_state.get("partial"):
-            errors.append(pansou_state.get("note") or "上游只提供缓存快照，可能仍有后到结果")
-        status = "partial" if errors and successes else "unavailable" if errors else "found" if count else "no_match"
-        if not self._alive(task_id, deadline):
-            status = "cancelled" if self.stops[task_id].is_set() else "partial" if successes or count else "unavailable"
-            if status != "cancelled":
-                errors.append("本路线搜索预算已用完；保留已发现线索并继续页面跟进")
-        self._route_update(task_id, route, status=status, note="；".join(dict.fromkeys(errors))[:600])
+        if len(executed) < len(task['plan'][route]):
+            errors.append('网页补搜未在时限内完成')
+        return errors, successes
 
     def _mark_candidate(self, task_id, key, **values):
         with self.lock:
@@ -414,7 +509,8 @@ class Engine:
         task = self.get(task_id)
         limit = task["budget"]["page_limit"]
         order = lambda x: (x.get("match_level") == "low", -x.get("follow_priority", 0), -x.get("score", 0), x.get("depth", 0))
-        queue = sorted(task["candidates"], key=order)
+        only = task.get('retry_route')
+        queue = sorted((row for row in task['candidates'] if not only or only in row['routes']),key=order)
         seen = seen if seen is not None else set()
         sites = sites if sites is not None else set()
         pages = 0
@@ -431,7 +527,7 @@ class Engine:
             pages += 1
             with self.lock:
                 self.tasks[task_id]["budget"]["pages_read"] += 1
-            route = candidate["route"]
+            route = only or candidate["route"]
             self.event(task_id, "读取线索：" + candidate["title"][:80], route)
             try:
                 timeout = max(.05, min(10, deadline - time.monotonic()))
@@ -469,7 +565,7 @@ class Engine:
                 queue.extend(row for row in new_rows if row["kind"] != "share")
                 if new_rows:
                     self.event(task_id, f"从页面发现 {len(new_rows)} 条相关线索", route)
-                if candidate.get("source_type") == "forum" and candidate["depth"] == 0 and len(sites) < 2 and self._alive(task_id, deadline):
+                if only in {None,"forum"} and candidate.get("source_type") == "forum" and candidate["depth"] == 0 and len(sites) < 2 and self._alive(task_id, deadline):
                     host = urlsplit(page["url"]).hostname
                     if host not in sites:
                         sites.add(host)
@@ -489,7 +585,7 @@ class Engine:
 
     def run(self, task_id):
         started = time.monotonic()
-        duration = self.config.get("task_timeout", 180)
+        duration = self._duration(task_id)
         deadline = started + duration
         search_deadline = started + duration * .65
         try:
@@ -499,7 +595,8 @@ class Engine:
                 self.tasks[task_id]["budget"].update(time_limit=duration, search_time_limit=round(duration * .65, 1))
                 self._save(task_id)
             seen, sites = set(), set()
-            if self.get(task_id).get('kind')=='manga':
+            only = self.get(task_id).get('retry_route')
+            if not only and self.get(task_id).get('kind')=='manga':
                 self._prepare_manga(task_id,min(search_deadline,started+min(22,duration*.2)))
                 if self.get(task_id).get('seed_unresolved'):
                     cancelled=self.stops[task_id].is_set()
@@ -510,19 +607,23 @@ class Engine:
                         self.tasks[task_id].update(status='cancelled' if cancelled else 'partial',finished_at=now(),elapsed_seconds=round(time.monotonic()-started,1))
                         self._save(task_id)
                     return
-            self.event(task_id, "搜索与页面跟进交错执行；为页面读取保留 35% 时间")
-            # Start ordinary web search and the five other routes before
-            # expanding social indexes. Keep the same three-worker limit.
-            self._route_update(task_id, "web", status="running", scope="普通网页与其他主路线优先，随后扩展社交平台公开索引")
-            with ThreadPoolExecutor(max_workers=3) as pool:
-                general = pool.submit(self._search_web_channel, task_id, "general", min(search_deadline, time.monotonic() + duration * .65 / 3))
-                pending = {general, *(pool.submit(self._search_route, task_id, route, search_deadline) for route in ROUTES if route != "web")}
+            self.event(task_id, f'本轮上限 {duration} 秒，结果随到随显示')
+            with ThreadPoolExecutor(max_workers=3) as pool, ThreadPoolExecutor(max_workers=2) as disk_pool:
+                pending = {disk_pool.submit(self._search_route,task_id,key,started+duration*.9)
+                           for key in DISK_ROUTES if not only or key == only}
+                if only and only not in DISK_ROUTES:
+                    pending.add(pool.submit(self._search_route,task_id,only,search_deadline))
+                elif not only:
+                    self._route_update(task_id,'web',status='running',scope='先搜索普通网页，再扩展社交平台')
+                    general = pool.submit(self._search_web_channel,task_id,'general',min(search_deadline,time.monotonic()+duration*.65/3))
+                    pending.update(pool.submit(self._search_route,task_id,key,search_deadline)
+                                   for key in ROUTES if key not in DISK_ROUTES and key != 'web')
 
-                def expand_web():
-                    general.result()
-                    self._search_route(task_id, "web", search_deadline)
+                    def expand_web():
+                        general.result()
+                        self._search_route(task_id,'web',search_deadline)
 
-                pending.add(pool.submit(expand_web))
+                    pending.add(pool.submit(expand_web))
                 while pending:
                     done, pending = wait(pending, timeout=.1, return_when=FIRST_COMPLETED)
                     for future in done:
@@ -535,7 +636,9 @@ class Engine:
             with self.lock:
                 task = self.tasks[task_id]
                 cancelled = self.stops[task_id].is_set()
-                for route in task["routes"].values():
+                for key,route in task['routes'].items():
+                    if only and only != key:
+                        continue
                     if cancelled and route["status"] in {"queued", "running"}:
                         route["status"] = "cancelled"
                     elif route["status"] in {"queued", "running"}:
@@ -543,7 +646,7 @@ class Engine:
                     elif route["count"] and route["status"] == "no_match":
                         route["status"] = "found"
                 failed = not task["candidates"] and all(r["status"] in {"unavailable", "error"} for r in task["routes"].values())
-                task["status"] = "cancelled" if cancelled else "error" if failed else "partial" if any(r["status"] in {"partial", "unavailable", "error"} for r in task["routes"].values()) or time.monotonic() >= deadline else "completed"
+                task["status"] = "cancelled" if cancelled else "error" if failed else "partial" if any(r["status"] in {"partial", "unavailable", "error"} for r in task["routes"].values()) or any(r["status"] == "cancelled" for r in task["routes"].values()) else "completed"
                 if failed and not cancelled:
                     task["error"] = "本轮搜索请求全部失败，无法判断是否存在资源。请稍后重试，并展开路线查看超时或服务错误。"
                 task["finished_at"] = now()

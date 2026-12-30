@@ -14,7 +14,7 @@ class FixtureTools:
             return [{"url": "https://books.example.org/thread/7", "title": "红楼梦讨论及下载", "snippet": "小说资料论坛"}]
         return []
 
-    def pansou(self, query, source="all", channels=None, timeout=None, cancel_event=None, on_snapshot=None):
+    def pansou(self, query, source="all", channels=None, timeout=None, cancel_event=None, on_snapshot=None, window=None):
         raise ConnectorError("服务未启动", "unavailable")
 
     def tieba(self, query, timeout=None, cancel_event=None):
